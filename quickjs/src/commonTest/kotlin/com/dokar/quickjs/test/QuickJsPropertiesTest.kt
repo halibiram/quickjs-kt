@@ -10,7 +10,7 @@ class QuickJsPropertiesTest {
     @Test
     fun version() = runTest {
         quickJs {
-            assertContains(version, "20")
+            assertContains(version, ".")
         }
     }
 

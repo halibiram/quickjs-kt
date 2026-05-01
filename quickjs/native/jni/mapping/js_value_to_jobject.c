@@ -402,11 +402,11 @@ jobject js_value_to_jobject(JNIEnv *env, JSContext *context, JSValue value) {
         return java_buffer;
     }
 
-    if (JS_IsArray(context, value)) {
+    if (JS_IsArray(value)) {
         return to_java_list(env, context, value);
     }
 
-    if (JS_IsError(context, value)) {
+    if (JS_IsError(value)) {
         return js_error_to_java_error(env, context, value);
     }
 

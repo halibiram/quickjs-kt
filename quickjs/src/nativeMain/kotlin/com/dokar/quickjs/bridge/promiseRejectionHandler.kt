@@ -19,11 +19,11 @@ private fun promiseRejectionHandler(
     context: CPointer<JSContext>?,
     promise: CValue<JSValue>,
     reason: CValue<JSValue>,
-    isHandled: Int,
+    isHandled: Boolean,
     opaque: COpaquePointer?,
 ) {
     val quickJs = opaque!!.asStableRef<QuickJs>()
-    if (isHandled != 1) {
+    if (!isHandled) {
         quickJs.get().setUnhandledPromiseRejection(reason.toKtValue(context!!))
     } else {
         quickJs.get().clearHandledPromiseRejection()

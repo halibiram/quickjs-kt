@@ -76,8 +76,6 @@ elseif (TARGET_PLATFORM STREQUAL "windows_x64")
         )
         list(APPEND all_sources ${pthread_sources})
     endif ()
-    # For QuickJS
-    add_compile_definitions(CONFIG_WIN32)
     # Add stack check implementation
     list(APPEND all_sources "common/stack_chk.c")
 elseif (TARGET_PLATFORM STREQUAL "android")
@@ -86,16 +84,8 @@ endif ()
 
 project(quickjs)
 
-set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 11)
-
-# QuickJS version define, Gradle cmake cFlags doesn't work on Windows (maybe)
-file(READ "quickjs/VERSION" VERSION_CONTENT)
-string(STRIP "${VERSION_CONTENT}" CONFIG_VERSION)
-add_compile_definitions(CONFIG_VERSION=\"${CONFIG_VERSION}\")
-
-# QuickJS BigNum
-add_compile_definitions(CONFIG_BIGNUM)
 
 include_directories("quickjs" "common")
 
@@ -106,9 +96,8 @@ if (BUILD_WITH_JNI)
             "jni/mapping")
 endif ()
 
-# QuickJS sources
+# QuickJS-NG sources (no VERSION file, no CONFIG_BIGNUM needed)
 set(quickjs_sources
-        "quickjs/cutils.c"
         "quickjs/dtoa.c"
         "quickjs/libregexp.c"
         "quickjs/libunicode.c"

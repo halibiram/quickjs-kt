@@ -96,7 +96,7 @@ internal fun CValue<JSValue>.toKtValue(context: CPointer<JSContext>): Any? {
         }
 
         tag == JS_TAG_FLOAT64 -> {
-            if (JS_VALUE_IS_NAN(this) == 1) {
+            if (JS_VALUE_IS_NAN(this)) {
                 Double.NaN
             } else {
                 memScoped {
@@ -107,7 +107,7 @@ internal fun CValue<JSValue>.toKtValue(context: CPointer<JSContext>): Any? {
             }
         }
 
-        JS_IsString(this) == 1 -> {
+        JS_IsString(this) -> {
             val buffer = JS_ToCString(context, this) ?: return null
             val string = buffer.toKStringFromUtf8()
             JS_FreeCString(context, buffer)
@@ -130,11 +130,11 @@ internal fun CValue<JSValue>.toKtValue(context: CPointer<JSContext>): Any? {
             }
         }
 
-        JS_IsArray(context, this) == 1 -> {
+        JS_IsArray(this) -> {
             jsArrayToKtList(context, this)
         }
 
-        JS_IsError(context, this) == 1 -> {
+        JS_IsError(this) -> {
             jsErrorToKtError(context, this)
         }
 
@@ -178,11 +178,11 @@ internal fun jsErrorToKtError(context: CPointer<JSContext>, error: CValue<JSValu
     val message = JS_GetPropertyStr(context, error, "message")
         .use(context) { toKtString(context) }
     val stack = JS_GetPropertyStr(context, error, "stack")
-    if (JS_IsUndefined(stack) == 1) {
+    if (JS_IsUndefined(stack)) {
         JS_FreeValue(context, stack)
         return newKtError(name, message, null)
     }
-    if (JS_IsString(stack) == 1) {
+    if (JS_IsString(stack)) {
         return stack.use(context) {
             newKtError(name, "$message\n\b${toKtString(context)}", null)
         }
@@ -361,7 +361,7 @@ private fun jsObjectToKtJsObject(
 ): JsObject = memScoped {
     // Check circular refs
     val json = JS_JSONStringify(context, jsObject, JsUndefined(), JsUndefined())
-    if (JS_IsException(json) == 1) {
+    if (JS_IsException(json)) {
         val jsError = JS_GetException(context)
         val jsErrorTag = JsValueGetNormTag(jsError)
         val error = if (jsErrorTag != JS_TAG_NULL && jsErrorTag != JS_TAG_UNINITIALIZED) {
@@ -410,7 +410,7 @@ private fun jsObjectToKtJsObject(
         JS_FreeAtom(context, atom)
         val value = if (jsValue.isTheSameObject(jsObject)) {
             jsValue.use(context) { toKtString(context) }
-        } else if (JS_IsFunction(context, jsValue) == 1) {
+        } else if (JS_IsFunction(context, jsValue)) {
             freeJsValues(context, jsValue)
             "[Function]"
         } else {

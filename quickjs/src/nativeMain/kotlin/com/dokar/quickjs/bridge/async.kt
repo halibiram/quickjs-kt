@@ -12,7 +12,6 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import quickjs.JSContext
-import quickjs.JSPromiseStateEnum
 import quickjs.JSRuntime
 import quickjs.JSValue
 import quickjs.JS_ExecutePendingJob
@@ -30,6 +29,9 @@ import quickjs.JS_TAG_NULL
 import quickjs.JS_TAG_OBJECT
 import quickjs.JS_TAG_UNINITIALIZED
 import quickjs.JS_UpdateStackTop
+import quickjs.JsPromiseStateFulfilled
+import quickjs.JsPromiseStatePending
+import quickjs.JsPromiseStateRejected
 import quickjs.JsValueGetNormTag
 
 @PublishedApi
@@ -42,7 +44,7 @@ internal value class JsPromise(
         val ctxExTag = JsValueGetNormTag(ctxException)
         if (ctxExTag != JS_TAG_NULL && ctxExTag != JS_TAG_UNINITIALIZED) {
             ctxException.use(context) {
-                if (JS_IsError(context, this) == 1) {
+                if (JS_IsError(this)) {
                     throw jsErrorToKtError(context, this)
                 } else {
                     throw QuickJsException(toKtString(context))
@@ -52,14 +54,17 @@ internal value class JsPromise(
             JS_FreeValue(context, ctxException)
         }
 
+        val fulfilled = JsPromiseStateFulfilled()
+        val rejected = JsPromiseStateRejected()
+        val pending = JsPromiseStatePending()
         return when (val state = JS_PromiseState(context, value)) {
-            JSPromiseStateEnum.JS_PROMISE_FULFILLED -> {
+            fulfilled -> {
                 val realValue = JS_PromiseResult(context, value).unwrapIfWrapped(context)
                 if (realValue.isPromise(context)) {
                     val stateText = when (val retState = JS_PromiseState(context, realValue)) {
-                        JSPromiseStateEnum.JS_PROMISE_PENDING -> STATE_PENDING
-                        JSPromiseStateEnum.JS_PROMISE_FULFILLED -> STATE_FULFILLED
-                        JSPromiseStateEnum.JS_PROMISE_REJECTED -> STATE_REJECTED
+                        pending -> STATE_PENDING
+                        fulfilled -> STATE_FULFILLED
+                        rejected -> STATE_REJECTED
                         else -> qjsError("Unknown promise state: $retState")
                     }
                     JS_FreeValue(context, realValue)
@@ -69,9 +74,9 @@ internal value class JsPromise(
                 }
             }
 
-            JSPromiseStateEnum.JS_PROMISE_REJECTED -> {
+            rejected -> {
                 JS_PromiseResult(context, value).unwrapIfWrapped(context).use(context) {
-                    if (JS_IsError(context, this) == 1) {
+                    if (JS_IsError(this)) {
                         throw jsErrorToKtError(context, this)
                     } else {
                         throw QuickJsException(toKtString(context))
@@ -79,7 +84,7 @@ internal value class JsPromise(
                 }
             }
 
-            JSPromiseStateEnum.JS_PROMISE_PENDING -> STATE_PENDING
+            pending -> STATE_PENDING
 
             else -> qjsError("Unknown promise state: $state")
         }
@@ -117,7 +122,7 @@ private fun CValue<JSValue>.unwrapIfWrapped(context: CPointer<JSContext>): CValu
     }
     if (hasProperty == 1) {
         val valueProp = JS_GetPropertyStr(context, this, "value")
-        if (JS_IsException(valueProp) != 1) {
+        if (!JS_IsException(valueProp)) {
             JS_FreeValue(context, this)
             return valueProp
         } else {
