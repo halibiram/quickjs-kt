@@ -2,6 +2,7 @@
 #define QJS_KT_JNI_H
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include "cvector.h"
 #include "quickjs.h"
 #include "jni.h"
@@ -35,6 +36,14 @@ typedef struct {
      * Scopes with a JS_UpdateStackTop() call are required to be locked.
      */
     pthread_mutex_t js_mutex;
+    /**
+     * Set from any thread to interrupt the currently running JS evaluation.
+     */
+    atomic_int interrupt_requested;
+    /**
+     * Monotonic timestamp in milliseconds. 0 means no deadline.
+     */
+    atomic_llong interrupt_deadline_ms;
 } Globals;
 
 #endif //QJS_KT_JNI_H

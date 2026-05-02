@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -187,6 +188,12 @@ actual class QuickJs private constructor(
             setMaxStackSize(runtime, globals, value)
         }
 
+    actual var evaluationTimeoutMillis: Long = 0L
+        set(value) {
+            require(value >= 0L) { "evaluationTimeoutMillis must be >= 0." }
+            field = value
+        }
+
     actual val memoryUsage: MemoryUsage
         get() {
             ensureNotClosed()
@@ -323,17 +330,28 @@ actual class QuickJs private constructor(
     private suspend fun evalAndAwait(evalBlock: suspend () -> Any?): Any? {
         ensureNotClosed()
         evalException = null
-        loadModules()
-        val result = jsResultMutex.withLock {
-            jsMutex.withLock { evalBlock() }
-            awaitAsyncJobs()
-            jsMutex.withLock {
-                if (isClosed) throw CancellationException("Already closed.")
-                getEvaluateResult(context, globals)
+        val cancellationHandler = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                requestInterruptNow()
             }
         }
-        handleException()
-        return result
+        beginInterruptWindow()
+        try {
+            loadModules()
+            val result = jsResultMutex.withLock {
+                jsMutex.withLock { evalBlock() }
+                awaitAsyncJobs()
+                jsMutex.withLock {
+                    if (isClosed) throw CancellationException("Already closed.")
+                    getEvaluateResult(context, globals)
+                }
+            }
+            handleException()
+            return result
+        } finally {
+            cancellationHandler?.dispose()
+            clearInterruptNow()
+        }
     }
 
     actual fun gc() {
@@ -341,8 +359,17 @@ actual class QuickJs private constructor(
         gc(runtime, globals)
     }
 
+    actual fun requestInterrupt() {
+        requestInterruptNow()
+    }
+
+    actual fun clearInterrupt() {
+        clearInterruptNow()
+    }
+
     actual override fun close() {
         if (isClosed) return
+        requestInterruptNow()
         isClosed = true
         jobsMutex.withLockSync {
             asyncJobs.forEach { it.cancel() }
@@ -364,6 +391,28 @@ actual class QuickJs private constructor(
                 releaseRuntime(runtime)
                 runtime = 0
             }
+        }
+    }
+
+    private fun beginInterruptWindow() {
+        val runtimePtr = runtime
+        val globalsPtr = globals
+        if (runtimePtr != 0L && globalsPtr != 0L) {
+            nativeBeginInterruptWindow(runtimePtr, globalsPtr, evaluationTimeoutMillis)
+        }
+    }
+
+    private fun requestInterruptNow() {
+        val globalsPtr = globals
+        if (globalsPtr != 0L) {
+            nativeRequestInterrupt(globalsPtr)
+        }
+    }
+
+    private fun clearInterruptNow() {
+        val globalsPtr = globals
+        if (globalsPtr != 0L) {
+            nativeClearInterrupt(globalsPtr)
         }
     }
 
@@ -601,6 +650,17 @@ actual class QuickJs private constructor(
 
     @Throws(QuickJsException::class)
     private external fun getMemoryUsage(runtime: Long, globals: Long): MemoryUsage
+
+    @Throws(QuickJsException::class)
+    private external fun nativeBeginInterruptWindow(
+        runtime: Long,
+        globals: Long,
+        timeoutMillis: Long,
+    )
+
+    private external fun nativeRequestInterrupt(globals: Long)
+
+    private external fun nativeClearInterrupt(globals: Long)
 
     @Throws(QuickJsException::class)
     private external fun compile(

@@ -69,6 +69,15 @@ expect class QuickJs {
     var maxStackSize: Long
 
     /**
+     * Interrupt an evaluation if it runs longer than this many milliseconds.
+     *
+     * Set to `0` to disable. The timeout is enforced by QuickJS'
+     * interrupt handler, so it can stop CPU-bound JavaScript that does not
+     * suspend cooperatively.
+     */
+    var evaluationTimeoutMillis: Long
+
+    /**
      * The memory usage of the js runtime.
      */
     val memoryUsage: MemoryUsage
@@ -184,6 +193,20 @@ expect class QuickJs {
      * Run GC.
      */
     fun gc()
+
+    /**
+     * Request interruption of the currently running JavaScript evaluation.
+     *
+     * This is safe to call from another thread while [evaluate] is running.
+     * The active evaluation will fail with [QuickJsException] once QuickJS
+     * reaches its next interrupt checkpoint.
+     */
+    fun requestInterrupt()
+
+    /**
+     * Clear a previously requested interrupt and any active evaluation deadline.
+     */
+    fun clearInterrupt()
 
     /**
      * Free the JavaScript runtime and context.

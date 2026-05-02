@@ -21,15 +21,19 @@ import com.dokar.quickjs.converter.TypeConverters
 import com.dokar.quickjs.converter.castValueOr
 import com.dokar.quickjs.converter.typeOfInstance
 import com.dokar.quickjs.util.withLockSync
+import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.StableRef
+import kotlinx.cinterop.asStableRef
+import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKStringFromUtf8
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -44,12 +48,36 @@ import quickjs.JS_GetRuntime
 import quickjs.JS_NewContext
 import quickjs.JS_NewRuntime
 import quickjs.JS_RunGC
+import quickjs.JS_SetInterruptHandler
 import quickjs.JS_SetMaxStackSize
 import quickjs.JS_SetMemoryLimit
 import quickjs.JS_UpdateStackTop
 import quickjs.quickjs_version
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.reflect.typeOf
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+private class InterruptState {
+    var requested: Boolean = false
+    var deadline: TimeMark? = null
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun quickJsInterruptHandler(
+    runtime: CPointer<JSRuntime>?,
+    opaque: COpaquePointer?,
+): Int {
+    runtime ?: return 0
+    val state = opaque?.asStableRef<InterruptState>()?.get() ?: return 0
+    if (state.requested) return 1
+    if (state.deadline?.hasPassedNow() == true) {
+        state.requested = true
+        return 1
+    }
+    return 0
+}
 
 @OptIn(ExperimentalForeignApi::class)
 actual class QuickJs private constructor(
@@ -62,6 +90,8 @@ actual class QuickJs private constructor(
         ?: qjsError("Failed to create js context.")
 
     private val ref = StableRef.create(this)
+    private val interruptState = InterruptState()
+    private val interruptRef = StableRef.create(interruptState)
 
     private var evalException: Throwable? = null
 
@@ -116,6 +146,12 @@ actual class QuickJs private constructor(
             JS_SetMaxStackSize(runtime, value.toULong())
         }
 
+    actual var evaluationTimeoutMillis: Long = 0
+        set(value) {
+            require(value >= 0L) { "evaluationTimeoutMillis must be >= 0." }
+            field = value
+        }
+
     actual val memoryUsage: MemoryUsage
         get() {
             ensureNotClosed()
@@ -124,6 +160,11 @@ actual class QuickJs private constructor(
         }
 
     init {
+        JS_SetInterruptHandler(
+            runtime,
+            staticCFunction(::quickJsInterruptHandler),
+            interruptRef.asCPointer(),
+        )
         setPromiseRejectionHandler(ref, runtime)
     }
 
@@ -260,8 +301,18 @@ actual class QuickJs private constructor(
         }
     }
 
+    actual fun requestInterrupt() {
+        interruptState.requested = true
+    }
+
+    actual fun clearInterrupt() {
+        interruptState.requested = false
+        interruptState.deadline = null
+    }
+
     actual fun close() {
         if (isClosed) return
+        requestInterrupt()
         val promisesToFree = jobsMutex.withLockSync {
             if (isClosed) return@withLockSync emptyList()
             isClosed = true
@@ -280,10 +331,12 @@ actual class QuickJs private constructor(
             objectBindings.keys.forEach { objectHandleToStableRef(it)?.dispose() }
             objectBindings.clear()
             globalFunctions.clear()
+            JS_SetInterruptHandler(runtime, null, null)
             JS_FreeContext(context)
             JS_FreeRuntime(runtime)
         }
         modules.clear()
+        interruptRef.dispose()
         ref.dispose()
     }
 
@@ -329,6 +382,12 @@ actual class QuickJs private constructor(
     ): Any? {
         ensureNotClosed()
         evalException = null
+        beginInterruptWindow()
+        val cancellationHandler = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                requestInterrupt()
+            }
+        }
         loadModules()
         var resultPromise: JsPromise? = null
         try {
@@ -352,6 +411,8 @@ actual class QuickJs private constructor(
                 return resultPromise.result(context)
             }
         } finally {
+            cancellationHandler?.dispose()
+            clearInterrupt()
             if (resultPromise != null) {
                 val removed = jobsMutex.withLock { activePromises.remove(resultPromise) }
                 if (removed) {
@@ -361,6 +422,13 @@ actual class QuickJs private constructor(
                 }
             }
         }
+    }
+
+    private fun beginInterruptWindow() {
+        interruptState.requested = false
+        interruptState.deadline = evaluationTimeoutMillis
+            .takeIf { it > 0L }
+            ?.let { TimeSource.Monotonic.markNow() + it.milliseconds }
     }
 
     private suspend fun awaitAsyncJobs() {

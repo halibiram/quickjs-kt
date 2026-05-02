@@ -1,4 +1,11 @@
+#include <stdint.h>
 #include <string.h>
+#include <time.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <sys/time.h>
+#endif
 #include "jni.h"
 #include "quickjs.h"
 #include "quickjs_jni.h"
@@ -37,6 +44,41 @@ Globals *globals_from_ptr(JNIEnv *env, jlong ptr) {
     return (Globals *) ptr;
 }
 
+static int64_t monotonic_time_ms() {
+#if defined(_WIN32)
+    return (int64_t) GetTickCount64();
+#elif defined(CLOCK_MONOTONIC)
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    }
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (int64_t) tv.tv_sec * 1000 + tv.tv_usec / 1000;
+#else
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (int64_t) tv.tv_sec * 1000 + tv.tv_usec / 1000;
+#endif
+}
+
+static int quickjs_interrupt_handler(JSRuntime *rt, void *opaque) {
+    (void) rt;
+    if (opaque == NULL) {
+        return 0;
+    }
+    Globals *globals = (Globals *) opaque;
+    if (atomic_load_explicit(&globals->interrupt_requested, memory_order_relaxed) != 0) {
+        return 1;
+    }
+    int64_t deadline_ms = atomic_load_explicit(&globals->interrupt_deadline_ms, memory_order_relaxed);
+    if (deadline_ms > 0 && monotonic_time_ms() >= deadline_ms) {
+        atomic_store_explicit(&globals->interrupt_requested, 1, memory_order_relaxed);
+        return 1;
+    }
+    return 0;
+}
+
 /**
  * Initialize global resources.
  */
@@ -55,6 +97,8 @@ JNIEXPORT jlong JNICALL Java_com_dokar_quickjs_QuickJs_initGlobals(JNIEnv *env,
     globals->global_object_refs = NULL;
     globals->created_js_functions = NULL;
     globals->evaluate_result_promise = JS_UNDEFINED;
+    atomic_init(&globals->interrupt_requested, 0);
+    atomic_init(&globals->interrupt_deadline_ms, 0);
 
     pthread_mutex_init(&globals->js_mutex, NULL);
 
@@ -71,6 +115,7 @@ JNIEXPORT jlong JNICALL Java_com_dokar_quickjs_QuickJs_initGlobals(JNIEnv *env,
     // Handle unhandled promise rejections
     JS_SetHostPromiseRejectionTracker(runtime, promise_rejection_handler,
                                       global_host_ref);
+    JS_SetInterruptHandler(runtime, quickjs_interrupt_handler, globals);
 
     return (jlong) globals;
 }
@@ -117,6 +162,8 @@ Java_com_dokar_quickjs_QuickJs_releaseGlobals(JNIEnv *env, jobject this, jlong c
     }
 
     Globals *globals = globals_from_ptr(env, globals_ptr);
+    JSRuntime *runtime = JS_GetRuntime(context);
+    JS_SetInterruptHandler(runtime, NULL, NULL);
 
     cvector_vector_type(JSValue)created_js_functions = globals->created_js_functions;
     if (created_js_functions != NULL) {
@@ -355,6 +402,56 @@ Java_com_dokar_quickjs_QuickJs_getMemoryUsage(JNIEnv *env, jobject this,
     pthread_mutex_unlock(&globals->js_mutex);
 
     return usage;
+}
+
+/**
+ * Configure an interrupt window for the next evaluation.
+ */
+JNIEXPORT void JNICALL
+Java_com_dokar_quickjs_QuickJs_nativeBeginInterruptWindow(JNIEnv *env, jobject this,
+                                                          jlong runtime_ptr,
+                                                          jlong globals_ptr,
+                                                          jlong timeout_ms) {
+    JSRuntime *runtime = runtime_from_ptr(env, runtime_ptr);
+    Globals *globals = globals_from_ptr(env, globals_ptr);
+    if (runtime == NULL || globals == NULL) {
+        return;
+    }
+    atomic_store_explicit(&globals->interrupt_requested, 0, memory_order_relaxed);
+    int64_t deadline_ms = timeout_ms > 0 ? monotonic_time_ms() + timeout_ms : 0;
+    atomic_store_explicit(&globals->interrupt_deadline_ms, deadline_ms, memory_order_relaxed);
+    JS_SetInterruptHandler(runtime, quickjs_interrupt_handler, globals);
+}
+
+/**
+ * Interrupt a running evaluation from another thread.
+ */
+JNIEXPORT void JNICALL
+Java_com_dokar_quickjs_QuickJs_nativeRequestInterrupt(JNIEnv *env, jobject this,
+                                                      jlong globals_ptr) {
+    (void) env;
+    (void) this;
+    if (globals_ptr == 0) {
+        return;
+    }
+    Globals *globals = (Globals *) globals_ptr;
+    atomic_store_explicit(&globals->interrupt_requested, 1, memory_order_relaxed);
+}
+
+/**
+ * Clear an interrupt request and active deadline.
+ */
+JNIEXPORT void JNICALL
+Java_com_dokar_quickjs_QuickJs_nativeClearInterrupt(JNIEnv *env, jobject this,
+                                                    jlong globals_ptr) {
+    (void) env;
+    (void) this;
+    if (globals_ptr == 0) {
+        return;
+    }
+    Globals *globals = (Globals *) globals_ptr;
+    atomic_store_explicit(&globals->interrupt_requested, 0, memory_order_relaxed);
+    atomic_store_explicit(&globals->interrupt_deadline_ms, 0, memory_order_relaxed);
 }
 
 jobject handle_eval_result(JNIEnv *env,
