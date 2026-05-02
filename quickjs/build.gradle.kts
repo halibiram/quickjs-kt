@@ -52,6 +52,11 @@ kotlin {
 
         val jvmTest by getting {
             kotlin.srcDir("src/jniTest/kotlin/")
+            dependencies {
+                implementation("org.jsoup:jsoup:1.18.1")
+                implementation("com.squareup.okhttp3:okhttp:4.12.0")
+                implementation("com.google.code.gson:gson:2.11.0")
+            }
         }
 
         val androidMain by getting {
@@ -150,5 +155,20 @@ afterEvaluate {
     }
     tasks.matching { it.name == "testReleaseUnitTest" }.configureEach {
         enabled = false
+    }
+    // Pass local.properties values and show test output in real-time
+    val localFile = rootProject.file("local.properties")
+    val tmdbKey = localFile.takeIf { it.exists() }
+        ?.readLines()
+        ?.firstOrNull { it.startsWith("TMDB_API_KEY=") }
+        ?.substringAfter("=")?.trim() ?: ""
+    tasks.matching { it.name == "jvmTest" }.configureEach {
+        (this as Test).apply {
+            systemProperty("TMDB_API_KEY", tmdbKey)
+            testLogging {
+                showStandardStreams = true
+                events("passed", "failed", "skipped")
+            }
+        }
     }
 }

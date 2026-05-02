@@ -46,6 +46,10 @@ char *js_array_join(JSContext *context, JSValue array, const char *separator) {
     char *result = (char *) malloc(total_len + 1);
     if (result == NULL) {
         fprintf(stderr, "Memory allocation failed\n");
+        for (int i = 0; i < length; ++i) {
+            free(parts[i]);
+        }
+        free(parts);
         return NULL;
     }
 
@@ -59,6 +63,7 @@ char *js_array_join(JSContext *context, JSValue array, const char *separator) {
         }
         free(parts[i]);
     }
+    free(parts);
 
     result[position] = '\0';
 
@@ -100,7 +105,11 @@ void js_error_to_string(JSContext *context, JSValue error, char **out) {
     JS_FreeAtom(context, stack_atom);
     if (!JS_IsUndefined(stack)) {
         char *joined = js_array_join(context, stack, "\n");
-        const char *stack_str = joined != NULL ? joined : JS_ToCString(context, stack);
+        const char *c_stack = joined == NULL ? JS_ToCString(context, stack) : NULL;
+        const char *stack_str = joined != NULL ? joined : c_stack;
+        if (stack_str == NULL) {
+            stack_str = "<NO_STACK_TRACE>";
+        }
 
         char *full_message = (char *) malloc(name_len + msg_len + strlen(stack_str) + 4);
         sprintf(full_message, "%s: %s\n%s", name, message, stack_str);
@@ -108,8 +117,8 @@ void js_error_to_string(JSContext *context, JSValue error, char **out) {
         // Free
         if (joined != NULL) {
             free((void *) stack_str);
-        } else {
-            JS_FreeCString(context, stack_str);
+        } else if (c_stack != NULL) {
+            JS_FreeCString(context, c_stack);
         }
 
         *out = full_message;

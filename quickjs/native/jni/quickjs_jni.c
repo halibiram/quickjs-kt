@@ -809,11 +809,11 @@ Java_com_dokar_quickjs_QuickJs_getEvaluateResult(JNIEnv *env,
         int res_tag = JS_VALUE_GET_TAG(js_result);
         if (res_tag != JS_TAG_NULL && res_tag != JS_TAG_UNINITIALIZED) {
             jthrowable error;
-            if ((*env)->IsInstanceOf(env, result, cls_throwable(env))) {
+            if (result != NULL && (*env)->IsInstanceOf(env, result, cls_throwable(env))) {
                 error = (jthrowable) result;
             } else {
                 const char *str = JS_ToCString(context, js_result);
-                error = new_qjs_exception(env, str);
+                error = new_qjs_exception(env, "%s", str != NULL ? str : "<UNKNOWN_ERROR>");
                 JS_FreeCString(context, str);
             }
             // Set exception
