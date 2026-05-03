@@ -11,13 +11,18 @@ jthrowable new_qjs_exception(JNIEnv *env, const char *format, ...) {
     int length = vsnprintf(NULL, 0, format, args);
     va_end(args);
 
-    char *result = (char *) malloc(length + 1);
+    char *result = NULL;
+    if (length >= 0) {
+        result = (char *) malloc((size_t) length + 1);
+        if (result != NULL) {
+            va_start(args, format);
+            vsnprintf(result, (size_t) length + 1, format, args);
+            va_end(args);
+        }
+    }
 
-    va_start(args, format);
-    vsnprintf(result, length + 1, format, args);
-    va_end(args);
-
-    jstring message = (*env)->NewStringUTF(env, result);
+    const char *text = result != NULL ? result : "<OOM_ERROR>";
+    jstring message = (*env)->NewStringUTF(env, text);
     jthrowable exception = (*env)->NewObject(env, cls_quick_js_exception(env),
                                              method_quick_js_exception_init(env), message);
     if (message != NULL) {
@@ -33,13 +38,18 @@ void jni_throw_qjs_exception(JNIEnv *env, const char *format, ...) {
     int length = vsnprintf(NULL, 0, format, args);
     va_end(args);
 
-    char *result = (char *) malloc(length + 1);
+    char *result = NULL;
+    if (length >= 0) {
+        result = (char *) malloc((size_t) length + 1);
+        if (result != NULL) {
+            va_start(args, format);
+            vsnprintf(result, (size_t) length + 1, format, args);
+            va_end(args);
+        }
+    }
 
-    va_start(args, format);
-    vsnprintf(result, length + 1, format, args);
-    va_end(args);
-
-    (*env)->ThrowNew(env, cls_quick_js_exception(env), result);
+    (*env)->ThrowNew(env, cls_quick_js_exception(env),
+                     result != NULL ? result : "<OOM_ERROR>");
     free(result);
 }
 

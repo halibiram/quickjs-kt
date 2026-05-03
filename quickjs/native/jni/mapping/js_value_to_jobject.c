@@ -45,14 +45,16 @@ jthrowable js_error_to_java_error(JNIEnv *env, JSContext *context, JSValue error
     jclass java_error_cls = NULL;
     if (original_name != NULL) {
         char *maybe_cls_name = malloc(strlen(original_name) + 1);
-        strcpy(maybe_cls_name, original_name);
-        replace_dots_with_slashes(maybe_cls_name);
-        java_error_cls = (*env)->FindClass(env, maybe_cls_name);
-        jthrowable exception = try_catch_java_exceptions(env);
-        if (exception != NULL) {
-            java_error_cls = NULL;
+        if (maybe_cls_name != NULL) {
+            strcpy(maybe_cls_name, original_name);
+            replace_dots_with_slashes(maybe_cls_name);
+            java_error_cls = (*env)->FindClass(env, maybe_cls_name);
+            jthrowable exception = try_catch_java_exceptions(env);
+            if (exception != NULL) {
+                java_error_cls = NULL;
+            }
+            free(maybe_cls_name);
         }
-        free(maybe_cls_name);
     }
 
     // Get message
@@ -79,10 +81,14 @@ jthrowable js_error_to_java_error(JNIEnv *env, JSContext *context, JSValue error
         if (java_error_cls == NULL) {
             // Add error name to the message
             full_message = (char *) malloc(name_len + msg_len + strlen(stack_str) + 4);
-            sprintf(full_message, "%s: %s\n%s", name, message, stack_str);
+            if (full_message != NULL) {
+                sprintf(full_message, "%s: %s\n%s", name, message, stack_str);
+            }
         } else {
             full_message = (char *) malloc(msg_len + strlen(stack_str) + 2);
-            sprintf(full_message, "%s\n%s", message, stack_str);
+            if (full_message != NULL) {
+                sprintf(full_message, "%s\n%s", message, stack_str);
+            }
         }
         // Free
         if (joined != NULL) {
@@ -93,10 +99,14 @@ jthrowable js_error_to_java_error(JNIEnv *env, JSContext *context, JSValue error
     } else {
         if (java_error_cls == NULL) {
             full_message = malloc(name_len + msg_len + 3);
-            sprintf(full_message, "%s: %s", name, message);
+            if (full_message != NULL) {
+                sprintf(full_message, "%s: %s", name, message);
+            }
         } else {
             full_message = malloc(msg_len + 1);
-            strcpy(full_message, message);
+            if (full_message != NULL) {
+                strcpy(full_message, message);
+            }
         }
     }
 
@@ -110,12 +120,14 @@ jthrowable js_error_to_java_error(JNIEnv *env, JSContext *context, JSValue error
     JS_FreeValue(context, js_message);
     JS_FreeValue(context, stack);
 
+    const char *message_text = full_message != NULL ? full_message : "<OOM_ERROR>";
+
     if (java_error_cls != NULL) {
         jmethodID constructor = (*env)->GetMethodID(env, java_error_cls, "<init>",
                                                     "(Ljava/lang/String;)V");
         jthrowable e = try_catch_java_exceptions(env);
         if (e == NULL && constructor != NULL) {
-            jstring java_message = (*env)->NewStringUTF(env, full_message);
+            jstring java_message = (*env)->NewStringUTF(env, message_text);
             jthrowable result = (*env)->NewObject(env, java_error_cls, constructor, java_message);
             if (java_message != NULL) {
                 (*env)->DeleteLocalRef(env, java_message);
@@ -126,7 +138,7 @@ jthrowable js_error_to_java_error(JNIEnv *env, JSContext *context, JSValue error
     }
 
     // Fallback to the default error class
-    jthrowable result = new_qjs_exception(env, "%s", full_message);
+    jthrowable result = new_qjs_exception(env, "%s", message_text);
     free(full_message);
     return result;
 }

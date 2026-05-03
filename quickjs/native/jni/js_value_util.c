@@ -20,20 +20,40 @@ char *js_array_join(JSContext *context, JSValue array, const char *separator) {
 
     if (length == 0) {
         char *str = malloc(1);
+        if (str == NULL) {
+            fprintf(stderr, "Memory allocation failed\n");
+            return NULL;
+        }
         str[0] = '\0';
         return str;
     }
 
-    char **parts = malloc(sizeof(char *) * length);
+    char **parts = calloc((size_t) length, sizeof(char *));
+    if (parts == NULL) {
+        fprintf(stderr, "Memory allocation failed\n");
+        return NULL;
+    }
 
     size_t separator_len = strlen(separator);
     size_t total_len = 0;
+    int alloc_failed = 0;
 
     for (int i = 0; i < length; i++) {
         JSValue element = JS_GetPropertyUint32(context, array, i);
         size_t len;
         const char *line = JS_ToCStringLen(context, &len, element);
+        if (line == NULL) {
+            JS_FreeValue(context, element);
+            alloc_failed = 1;
+            break;
+        }
         parts[i] = malloc(len + 1);
+        if (parts[i] == NULL) {
+            JS_FreeCString(context, line);
+            JS_FreeValue(context, element);
+            alloc_failed = 1;
+            break;
+        }
         strcpy(parts[i], line);
         JS_FreeCString(context, line);
         JS_FreeValue(context, element);
@@ -41,6 +61,15 @@ char *js_array_join(JSContext *context, JSValue array, const char *separator) {
         if (i != length - 1) {
             total_len += separator_len;
         }
+    }
+
+    if (alloc_failed) {
+        for (int i = 0; i < length; ++i) {
+            free(parts[i]);
+        }
+        free(parts);
+        fprintf(stderr, "Memory allocation failed\n");
+        return NULL;
     }
 
     char *result = (char *) malloc(total_len + 1);
@@ -79,7 +108,9 @@ void js_error_to_string(JSContext *context, JSValue error, char **out) {
         const char *c_str = JS_ToCString(context, error);
         const char *str = c_str != NULL ? c_str : "<UNSUPPORTED_ERROR>";
         char *copy = malloc(strlen(str) + 1);
-        strcpy(copy, str);
+        if (copy != NULL) {
+            strcpy(copy, str);
+        }
         *out = copy;
         if (c_str != NULL) {
             JS_FreeCString(context, c_str);
@@ -112,7 +143,9 @@ void js_error_to_string(JSContext *context, JSValue error, char **out) {
         }
 
         char *full_message = (char *) malloc(name_len + msg_len + strlen(stack_str) + 4);
-        sprintf(full_message, "%s: %s\n%s", name, message, stack_str);
+        if (full_message != NULL) {
+            sprintf(full_message, "%s: %s\n%s", name, message, stack_str);
+        }
 
         // Free
         if (joined != NULL) {
@@ -124,7 +157,9 @@ void js_error_to_string(JSContext *context, JSValue error, char **out) {
         *out = full_message;
     } else {
         char *str = (char *) malloc(name_len + msg_len + 3);
-        sprintf(str, "%s: %s", name, message);
+        if (str != NULL) {
+            sprintf(str, "%s: %s", name, message);
+        }
         *out = str;
     }
 
