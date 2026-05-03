@@ -324,18 +324,22 @@ jclass cls_js_object(JNIEnv *env) {
     return _cls_js_object;
 }
 
+// Idempotent: every initGlobals() invocation passes the same kotlin.Unit /
+// kotlin.UByteArray Class object, so once we hold a global ref there is no
+// reason to delete and recreate it. Without this, concurrent QuickJs
+// creations race on DeleteGlobalRef(_cls_*) and ART aborts with
+// "attempt to remove stale Global". Callers in quickjs_jni.c additionally
+// hold qjs_globals_lock so the NULL check is also race-free.
 void set_cls_unit(JNIEnv *env, jclass cls) {
-    if (_cls_unit != NULL) {
-        (*env)->DeleteGlobalRef(env, _cls_unit);
+    if (_cls_unit == NULL) {
+        _cls_unit = (*env)->NewGlobalRef(env, cls);
     }
-    _cls_unit = (*env)->NewGlobalRef(env, cls);
 }
 
 void set_cls_ubyte_array(JNIEnv *env, jclass cls) {
-    if (_cls_ubyte_array != NULL) {
-        (*env)->DeleteGlobalRef(env, _cls_ubyte_array);
+    if (_cls_ubyte_array == NULL) {
+        _cls_ubyte_array = (*env)->NewGlobalRef(env, cls);
     }
-    _cls_ubyte_array = (*env)->NewGlobalRef(env, cls);
 }
 
 jmethodID method_ubyte_array_init(JNIEnv *env) {

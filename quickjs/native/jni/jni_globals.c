@@ -1,8 +1,19 @@
 #include "jni_globals.h"
 #include "log_util.h"
+#include <pthread.h>
 
 static JavaVM *vm = NULL;
 static int instance_count = 0;
+
+static pthread_mutex_t qjs_globals_m = PTHREAD_MUTEX_INITIALIZER;
+
+void qjs_globals_lock(void) {
+    pthread_mutex_lock(&qjs_globals_m);
+}
+
+void qjs_globals_unlock(void) {
+    pthread_mutex_unlock(&qjs_globals_m);
+}
 
 void cache_java_vm(JNIEnv *env) {
     if (instance_count == 0) {

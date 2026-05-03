@@ -102,12 +102,19 @@ JNIEXPORT jlong JNICALL Java_com_dokar_quickjs_QuickJs_initGlobals(JNIEnv *env,
 
     pthread_mutex_init(&globals->js_mutex, NULL);
 
+    // Process-wide lock: the JNI globals (_cls_*, instance_count) are shared
+    // by every QuickJs instance, so concurrent constructors must serialize
+    // here or ART will abort with "attempt to remove stale Global" on the
+    // racy DeleteGlobalRef + overwrite that set_cls_unit / set_cls_ubyte_array
+    // used to perform.
+    qjs_globals_lock();
     cache_java_vm(env);
 
     jclass cls_unit = (*env)->GetObjectArrayElement(env, classes, 0);
     set_cls_unit(env, cls_unit);
     jclass cls_ubyte_array = (*env)->GetObjectArrayElement(env, classes, 1);
     set_cls_ubyte_array(env, cls_ubyte_array);
+    qjs_globals_unlock();
 
     JSRuntime *runtime = runtime_from_ptr(env, runtime_ptr);
     jobject global_host_ref = (*env)->NewGlobalRef(env, this);
@@ -209,10 +216,15 @@ Java_com_dokar_quickjs_QuickJs_releaseGlobals(JNIEnv *env, jobject this, jlong c
     pthread_mutex_destroy(&globals->js_mutex);
 
     // Clear Env, class, methodId, fieldId
+    // Same process-wide lock as initGlobals so the instance_count decrement
+    // and clear_jni_refs_cache cannot race against another thread that is
+    // currently constructing a new QuickJs instance.
+    qjs_globals_lock();
     clear_java_vm_cache();
     if (get_qjs_instance_count() <= 0) {
         clear_jni_refs_cache(env);
     }
+    qjs_globals_unlock();
 
     // Free the globals struct
     free(globals);
