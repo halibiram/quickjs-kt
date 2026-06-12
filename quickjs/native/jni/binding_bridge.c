@@ -39,7 +39,9 @@ JSValue jni_invoke_getter(JSContext *context, jobject call_host, int64_t object_
     if (result == NULL) {
         return JS_NULL;
     }
-    return jobject_to_js_value(env, context, NULL, result);
+    JSValue js_res = jobject_to_js_value(env, context, NULL, result);
+    (*env)->DeleteLocalRef(env, result);
+    return js_res;
 }
 
 JSValue jni_invoke_setter(JSContext *context, jobject call_host, int64_t object_handle,
@@ -70,8 +72,10 @@ JSValue jni_invoke_setter(JSContext *context, jobject call_host, int64_t object_
     if (exception != NULL) {
         set_eval_exception_to_caller(env, call_host, exception);
         (*env)->DeleteLocalRef(env, exception);
+        (*env)->DeleteLocalRef(env, value);
         return JS_EXCEPTION;
     }
+    (*env)->DeleteLocalRef(env, value);
     return JS_UNDEFINED;
 }
 
@@ -90,6 +94,7 @@ JSValue jni_invoke_function(JSContext *context, jobject call_host, int64_t objec
             set_eval_exception_to_caller(env, call_host, exception);
             (*env)->DeleteLocalRef(env, arg);
             (*env)->DeleteLocalRef(env, exception);
+            (*env)->DeleteLocalRef(env, args);
             return JS_EXCEPTION;
         }
         (*env)->SetObjectArrayElement(env, args, i, arg);
@@ -103,6 +108,7 @@ JSValue jni_invoke_function(JSContext *context, jobject call_host, int64_t objec
                                               java_name,
                                               args);
     (*env)->DeleteLocalRef(env, java_name);
+    (*env)->DeleteLocalRef(env, args);
     // Check java exceptions
     jthrowable exception = try_catch_java_exceptions(env);
     if (exception != NULL) {
@@ -110,7 +116,9 @@ JSValue jni_invoke_function(JSContext *context, jobject call_host, int64_t objec
         (*env)->DeleteLocalRef(env, exception);
         return JS_EXCEPTION;
     }
-    return jobject_to_js_value(env, context, NULL, result);
+    JSValue js_res = jobject_to_js_value(env, context, NULL, result);
+    (*env)->DeleteLocalRef(env, result);
+    return js_res;
 }
 
 JSValue jni_invoke_async_function(JSContext *context, jobject call_host,
@@ -126,8 +134,12 @@ JSValue jni_invoke_async_function(JSContext *context, jobject call_host,
     int args_len = argc + 2;
     jobjectArray args = (*env)->NewObjectArray(env, args_len, cls_object(env), NULL);
     // Set promise handles
-    (*env)->SetObjectArrayElement(env, args, 0, java_boxed_long(env, resolve_handle));
-    (*env)->SetObjectArrayElement(env, args, 1, java_boxed_long(env, reject_handle));
+    jobject boxed_resolve = java_boxed_long(env, resolve_handle);
+    jobject boxed_reject = java_boxed_long(env, reject_handle);
+    (*env)->SetObjectArrayElement(env, args, 0, boxed_resolve);
+    (*env)->SetObjectArrayElement(env, args, 1, boxed_reject);
+    (*env)->DeleteLocalRef(env, boxed_resolve);
+    (*env)->DeleteLocalRef(env, boxed_reject);
     // Fill args
     for (uint32_t i = 0; i < argc; i++) {
         jobject arg = js_value_to_jobject(env, context, argv[i]);
@@ -137,6 +149,7 @@ JSValue jni_invoke_async_function(JSContext *context, jobject call_host,
             set_eval_exception_to_caller(env, call_host, exception);
             (*env)->DeleteLocalRef(env, arg);
             (*env)->DeleteLocalRef(env, exception);
+            (*env)->DeleteLocalRef(env, args);
             return JS_EXCEPTION;
         }
         (*env)->SetObjectArrayElement(env, args, i + (args_len - argc), arg);
@@ -150,6 +163,7 @@ JSValue jni_invoke_async_function(JSContext *context, jobject call_host,
                              java_name,
                              args);
     (*env)->DeleteLocalRef(env, java_name);
+    (*env)->DeleteLocalRef(env, args);
     // Check java exceptions
     jthrowable exception = try_catch_java_exceptions(env);
     if (exception != NULL) {

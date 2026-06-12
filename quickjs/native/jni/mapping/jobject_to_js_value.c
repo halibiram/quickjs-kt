@@ -25,6 +25,7 @@ void visit_first(JNIEnv *env, jobject visited_set, jobject current) {
     jobject hash_boxed = (*env)->CallStaticObjectMethod(env, cls_integer(env),
                                                         method_integer_value_of(env), hash);
     (*env)->CallBooleanMethod(env, visited_set, method_set_add(env), hash_boxed);
+    (*env)->DeleteLocalRef(env, hash_boxed);
 }
 
 int visit_or_circular_ref_error(JNIEnv *env, JSContext *context,
@@ -38,17 +39,21 @@ int visit_or_circular_ref_error(JNIEnv *env, JSContext *context,
         !(*env)->IsInstanceOf(env, current, cls_set(env)) &&
         !(*env)->IsInstanceOf(env, current, cls_map(env)) &&
         !(*env)->IsInstanceOf(env, current, cls_js_object(env))) {
+        (*env)->DeleteLocalRef(env, cls);
         return 0;
     }
+    (*env)->DeleteLocalRef(env, cls);
     jint hash = (*env)->CallStaticIntMethod(env, cls_system(env),
                                             method_system_identity_hash_code(env), current);
     jobject hash_boxed = (*env)->CallStaticObjectMethod(env, cls_integer(env),
                                                         method_integer_value_of(env), hash);
     if ((*env)->CallBooleanMethod(env, visited_set, method_set_contains(env), hash_boxed)) {
         throw_circular_ref_error(context);
+        (*env)->DeleteLocalRef(env, hash_boxed);
         return 1;
     } else {
         (*env)->CallBooleanMethod(env, visited_set, method_set_add(env), hash_boxed);
+        (*env)->DeleteLocalRef(env, hash_boxed);
         return 0;
     }
 }
@@ -144,6 +149,7 @@ JSValue java_set_to_js_set(JNIEnv *env, JSContext *context,
         if (visit_or_circular_ref_error(env, context, visited_set, key)) {
             JS_FreeValue(context, js_array);
             (*env)->DeleteLocalRef(env, key);
+            (*env)->DeleteLocalRef(env, iterator);
             (*env)->DeleteGlobalRef(env, visited_set);
             return JS_EXCEPTION;
         }
@@ -160,6 +166,8 @@ JSValue java_set_to_js_set(JNIEnv *env, JSContext *context,
     if (delete_global_visited_ref) {
         (*env)->DeleteGlobalRef(env, visited_set);
     }
+
+    (*env)->DeleteLocalRef(env, iterator);
 
     int argc = 1;
     JSValue argv[] = {js_array};
@@ -202,6 +210,8 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
             JS_FreeValue(context, js_array);
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
+            (*env)->DeleteLocalRef(env, iterator);
+            (*env)->DeleteLocalRef(env, entry_set);
             (*env)->DeleteGlobalRef(env, visited_set);
             return JS_EXCEPTION;
         }
@@ -211,6 +221,8 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
             JS_FreeValue(context, js_array);
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
+            (*env)->DeleteLocalRef(env, iterator);
+            (*env)->DeleteLocalRef(env, entry_set);
             (*env)->DeleteGlobalRef(env, visited_set);
             return JS_EXCEPTION;
         }
@@ -224,6 +236,8 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
             (*env)->DeleteLocalRef(env, value);
+            (*env)->DeleteLocalRef(env, iterator);
+            (*env)->DeleteLocalRef(env, entry_set);
             (*env)->DeleteGlobalRef(env, visited_set);
             return JS_EXCEPTION;
         }
@@ -235,6 +249,8 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
             (*env)->DeleteLocalRef(env, value);
+            (*env)->DeleteLocalRef(env, iterator);
+            (*env)->DeleteLocalRef(env, entry_set);
             (*env)->DeleteGlobalRef(env, visited_set);
             return JS_EXCEPTION;
         }
@@ -256,6 +272,9 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
         (*env)->DeleteGlobalRef(env, visited_set);
     }
 
+    (*env)->DeleteLocalRef(env, iterator);
+    (*env)->DeleteLocalRef(env, entry_set);
+
     int argc = 1;
     JSValue argv[] = {js_array};
     JSValue result = new_js_object_from_constructor(context, "Map", argc, argv);
@@ -272,7 +291,7 @@ JSValue java_throwable_to_js_error(JNIEnv *env, JSContext *context, jthrowable t
 
     // Get class js_name
     jstring j_cls_name = (jstring) (*env)->CallObjectMethod(env, exceptionClass,
-                                                            method_class_get_name(env));
+                                                             method_class_get_name(env));
     const char *cls_name = (*env)->GetStringUTFChars(env, j_cls_name, NULL);
 
     // Set error name
@@ -280,6 +299,8 @@ JSValue java_throwable_to_js_error(JNIEnv *env, JSContext *context, jthrowable t
     JS_SetPropertyStr(context, error, "name", js_name);
 
     (*env)->ReleaseStringUTFChars(env, j_cls_name, cls_name);
+    (*env)->DeleteLocalRef(env, j_cls_name);
+    (*env)->DeleteLocalRef(env, exceptionClass);
 
     // Get message
     jstring j_message = (jstring) (*env)->CallObjectMethod(env, throwable,
@@ -290,6 +311,7 @@ JSValue java_throwable_to_js_error(JNIEnv *env, JSContext *context, jthrowable t
         JSValue js_message = JS_NewString(context, message);
         JS_SetPropertyStr(context, error, "message", js_message);
         (*env)->ReleaseStringUTFChars(env, j_message, message);
+        (*env)->DeleteLocalRef(env, j_message);
     } else {
         JSValue js_message = JS_NewString(context, "");
         JS_SetPropertyStr(context, error, "message", js_message);
@@ -320,6 +342,8 @@ JSValue java_throwable_to_js_error(JNIEnv *env, JSContext *context, jthrowable t
 
     // Set stack trace
     JS_SetPropertyStr(context, error, "stack", stack_trace);
+
+    (*env)->DeleteLocalRef(env, j_stack_trace);
 
     return error;
 }
@@ -358,6 +382,8 @@ JSValue java_map_to_js_object(JNIEnv *env, JSContext *context,
             JS_FreeValue(context, js_object);
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
+            (*env)->DeleteLocalRef(env, iterator);
+            (*env)->DeleteLocalRef(env, entry_set);
             (*env)->DeleteGlobalRef(env, visited_set);
             return JS_EXCEPTION;
         }
@@ -367,6 +393,8 @@ JSValue java_map_to_js_object(JNIEnv *env, JSContext *context,
             JS_FreeValue(context, js_object);
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
+            (*env)->DeleteLocalRef(env, iterator);
+            (*env)->DeleteLocalRef(env, entry_set);
             (*env)->DeleteGlobalRef(env, visited_set);
             const char *message = "Cannot convert java map to js value: "
                                   "only string keys are supported.";
@@ -384,6 +412,8 @@ JSValue java_map_to_js_object(JNIEnv *env, JSContext *context,
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
             (*env)->DeleteLocalRef(env, value);
+            (*env)->DeleteLocalRef(env, iterator);
+            (*env)->DeleteLocalRef(env, entry_set);
             (*env)->DeleteGlobalRef(env, visited_set);
             return JS_EXCEPTION;
         }
@@ -396,6 +426,8 @@ JSValue java_map_to_js_object(JNIEnv *env, JSContext *context,
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
             (*env)->DeleteLocalRef(env, value);
+            (*env)->DeleteLocalRef(env, iterator);
+            (*env)->DeleteLocalRef(env, entry_set);
             (*env)->DeleteGlobalRef(env, visited_set);
             return js_value;
         }
@@ -412,6 +444,9 @@ JSValue java_map_to_js_object(JNIEnv *env, JSContext *context,
         (*env)->DeleteGlobalRef(env, visited_set);
     }
 
+    (*env)->DeleteLocalRef(env, iterator);
+    (*env)->DeleteLocalRef(env, entry_set);
+
     return js_object;
 }
 
@@ -425,6 +460,7 @@ JSValue byte_array_to_js_byte_array(JNIEnv *env, JSContext *context, jobject val
     jbyte *bytes = (*env)->GetByteArrayElements(env, value, NULL);
     uint8_t *c_buffer = malloc(size);
     memcpy(c_buffer, bytes, size);
+    (*env)->ReleaseByteArrayElements(env, value, bytes, JNI_ABORT);
     JSValue array_buffer = JS_NewArrayBuffer(context, c_buffer, size,
                                              js_free_array_buffer, NULL, 0);
     int argc = 1;
@@ -441,7 +477,9 @@ JSValue byte_array_to_js_int8array(JNIEnv *env, JSContext *context, jobject valu
 
 JSValue kt_ubyte_array_to_js_uint8array(JNIEnv *env, JSContext *context, jobject value) {
     jobject storage = (*env)->GetObjectField(env, value, field_ubyte_array_storage(env));
-    return byte_array_to_js_byte_array(env, context, storage, "Uint8Array");
+    JSValue result = byte_array_to_js_byte_array(env, context, storage, "Uint8Array");
+    (*env)->DeleteLocalRef(env, storage);
+    return result;
 }
 
 JSValue jobject_to_js_value(JNIEnv *env, JSContext *context, jobject visited_set, jobject value) {
@@ -616,6 +654,8 @@ JSValue jobject_to_js_value(JNIEnv *env, JSContext *context, jobject visited_set
     }
 
     (*env)->ReleaseStringUTFChars(env, j_cls_name, cls_name);
+    (*env)->DeleteLocalRef(env, j_cls_name);
+    (*env)->DeleteLocalRef(env, cls);
 
     return result;
 }

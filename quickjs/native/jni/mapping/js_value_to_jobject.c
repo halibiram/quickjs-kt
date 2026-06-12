@@ -327,6 +327,7 @@ jobject object_to_java_js_object(JNIEnv *env, JSContext *context, JSValue value)
     jclass js_object_cls = cls_js_object(env);
     jmethodID js_object_constructor = method_js_object_init(env);
     jobject js_object = (*env)->NewObject(env, js_object_cls, js_object_constructor, java_map);
+    (*env)->DeleteLocalRef(env, java_map);
 
     return js_object;
 }
@@ -351,7 +352,9 @@ jobject js_int8array_to_kt_ubyte_array(JNIEnv *env, JSContext *context, JSValue 
     if (bytes == NULL) {
         return NULL;
     }
-    return (*env)->NewObject(env, cls_ubyte_array(env), method_ubyte_array_init(env), bytes);
+    jobject ubytes = (*env)->NewObject(env, cls_ubyte_array(env), method_ubyte_array_init(env), bytes);
+    (*env)->DeleteLocalRef(env, bytes);
+    return ubytes;
 }
 
 jobject try_handle_promise_result(JNIEnv *env, JSContext *context, JSValue promise) {

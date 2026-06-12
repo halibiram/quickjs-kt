@@ -13,9 +13,13 @@ void promise_rejection_handler(JSContext *ctx, JSValue promise,
     }
     jobject host = (jobject) opaque;
     if (!is_handled) {
+        jobject j_reason = js_value_to_jobject(env, ctx, reason);
         (*env)->CallVoidMethod(env, host,
                                method_quick_js_set_unhandled_promise_rejection(env),
-                               js_value_to_jobject(env, ctx, reason));
+                               j_reason);
+        if (j_reason != NULL) {
+            (*env)->DeleteLocalRef(env, j_reason);
+        }
     } else {
         (*env)->CallVoidMethod(env, host,
                                method_quick_js_clear_handled_promise_rejection(env));
