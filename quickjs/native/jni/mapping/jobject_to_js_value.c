@@ -58,6 +58,8 @@ int visit_or_circular_ref_error(JNIEnv *env, JSContext *context,
     }
 }
 
+static jclass _cls_random_access = NULL;
+
 JSValue java_list_to_js_array(JNIEnv *env, JSContext *context,
                               jobject visited_set, jobject java_list) {
     int delete_global_visited_ref = 0;
@@ -70,24 +72,62 @@ JSValue java_list_to_js_array(JNIEnv *env, JSContext *context,
     visit_first(env, visited_set, java_list);
 
     JSValue js_array = JS_NewArray(context);
-    jmethodID method_get = method_list_get(env);
-    jint size = (*env)->CallIntMethod(env, java_list, method_list_size(env));
     int has_exception = 0;
-    for (int i = 0; i < size && has_exception == 0; i++) {
-        jobject element = (*env)->CallObjectMethod(env, java_list, method_get, i);
-        // Check circular refs
-        if (visit_or_circular_ref_error(env, context, visited_set, element)) {
+
+    if (_cls_random_access == NULL) {
+        jclass local_cls = (*env)->FindClass(env, "java/util/RandomAccess");
+        if (local_cls != NULL) {
+            _cls_random_access = (*env)->NewGlobalRef(env, local_cls);
+            (*env)->DeleteLocalRef(env, local_cls);
+        }
+    }
+
+    if (_cls_random_access != NULL && (*env)->IsInstanceOf(env, java_list, _cls_random_access)) {
+        // Fast path for RandomAccess lists (e.g. ArrayList) -> O(1) random access
+        jmethodID method_get = method_list_get(env);
+        jint size = (*env)->CallIntMethod(env, java_list, method_list_size(env));
+        for (int i = 0; i < size && has_exception == 0; i++) {
+            jobject element = (*env)->CallObjectMethod(env, java_list, method_get, i);
+            // Check circular refs
+            if (visit_or_circular_ref_error(env, context, visited_set, element)) {
+                (*env)->DeleteLocalRef(env, element);
+                has_exception = 1;
+                break;
+            }
+            JSValue js_element = jobject_to_js_value(env, context, visited_set, element);
+            if (!JS_IsException(js_element)) {
+                JS_SetPropertyUint32(context, js_array, i, js_element);
+            } else {
+                has_exception = 1;
+            }
             (*env)->DeleteLocalRef(env, element);
-            has_exception = 1;
-            break;
         }
-        JSValue js_element = jobject_to_js_value(env, context, visited_set, element);
-        if (!JS_IsException(js_element)) {
-            JS_SetPropertyUint32(context, js_array, i, js_element);
-        } else {
-            has_exception = 1;
+    } else {
+        // O(N) fallback for non-RandomAccess lists (e.g. LinkedList) using Iterator
+        jmethodID iterator_method = (*env)->GetMethodID(env, cls_list(env), "iterator", "()Ljava/util/Iterator;");
+        jobject iterator = (*env)->CallObjectMethod(env, java_list, iterator_method);
+        jmethodID method_has_next = method_iterator_has_next(env);
+        jmethodID method_next = method_iterator_next(env);
+        uint32_t index = 0;
+
+        while ((*env)->CallBooleanMethod(env, iterator, method_has_next) && has_exception == 0) {
+            jobject element = (*env)->CallObjectMethod(env, iterator, method_next);
+            // Check circular refs
+            if (visit_or_circular_ref_error(env, context, visited_set, element)) {
+                (*env)->DeleteLocalRef(env, element);
+                has_exception = 1;
+                break;
+            }
+            JSValue js_element = jobject_to_js_value(env, context, visited_set, element);
+            if (!JS_IsException(js_element)) {
+                JS_SetPropertyUint32(context, js_array, index, js_element);
+            } else {
+                has_exception = 1;
+            }
+            (*env)->DeleteLocalRef(env, element);
+            index++;
         }
-        (*env)->DeleteLocalRef(env, element);
+        (*env)->DeleteLocalRef(env, iterator);
     }
 
     if (delete_global_visited_ref) {
@@ -570,58 +610,58 @@ JSValue jobject_to_js_value(JNIEnv *env, JSContext *context, jobject visited_set
     } else if (strcmp("[Z", cls_name) == 0) {
         // boolean array
         int size = (*env)->GetArrayLength(env, value);
-        jboolean *arr = (*env)->GetBooleanArrayElements(env, value, NULL);
+        jboolean *arr = (*env)->GetPrimitiveArrayCritical(env, value, NULL);
         JSValue js_array = JS_NewArray(context);
         for (uint32_t i = 0; i < size; i++) {
             JSValue js_element = JS_NewBool(context, arr[i] == JNI_TRUE);
             JS_SetPropertyUint32(context, js_array, i, js_element);
         }
         result = js_array;
-        (*env)->ReleaseBooleanArrayElements(env, value, arr, 0);
+        (*env)->ReleasePrimitiveArrayCritical(env, value, arr, 0);
     } else if (strcmp("[I", cls_name) == 0) {
         // int array
         int size = (*env)->GetArrayLength(env, value);
-        jint *arr = (*env)->GetIntArrayElements(env, value, NULL);
+        jint *arr = (*env)->GetPrimitiveArrayCritical(env, value, NULL);
         JSValue js_array = JS_NewArray(context);
         for (uint32_t i = 0; i < size; i++) {
             JSValue js_element = JS_NewInt32(context, arr[i]);
             JS_SetPropertyUint32(context, js_array, i, js_element);
         }
         result = js_array;
-        (*env)->ReleaseIntArrayElements(env, value, arr, 0);
+        (*env)->ReleasePrimitiveArrayCritical(env, value, arr, 0);
     } else if (strcmp("[J", cls_name) == 0) {
         // long array
         int size = (*env)->GetArrayLength(env, value);
-        jlong *arr = (*env)->GetLongArrayElements(env, value, NULL);
+        jlong *arr = (*env)->GetPrimitiveArrayCritical(env, value, NULL);
         JSValue js_array = JS_NewArray(context);
         for (uint32_t i = 0; i < size; i++) {
             JSValue js_element = JS_NewInt64(context, arr[i]);
             JS_SetPropertyUint32(context, js_array, i, js_element);
         }
         result = js_array;
-        (*env)->ReleaseLongArrayElements(env, value, arr, 0);
+        (*env)->ReleasePrimitiveArrayCritical(env, value, arr, 0);
     } else if (strcmp("[F", cls_name) == 0) {
         // float array
         int size = (*env)->GetArrayLength(env, value);
-        jfloat *arr = (*env)->GetFloatArrayElements(env, value, NULL);
+        jfloat *arr = (*env)->GetPrimitiveArrayCritical(env, value, NULL);
         JSValue js_array = JS_NewArray(context);
         for (uint32_t i = 0; i < size; i++) {
             JSValue js_element = JS_NewFloat64(context, arr[i]);
             JS_SetPropertyUint32(context, js_array, i, js_element);
         }
         result = js_array;
-        (*env)->ReleaseFloatArrayElements(env, value, arr, 0);
+        (*env)->ReleasePrimitiveArrayCritical(env, value, arr, 0);
     } else if (strcmp("[D", cls_name) == 0) {
         // double array
         int size = (*env)->GetArrayLength(env, value);
-        jdouble *arr = (*env)->GetDoubleArrayElements(env, value, NULL);
+        jdouble *arr = (*env)->GetPrimitiveArrayCritical(env, value, NULL);
         JSValue js_array = JS_NewArray(context);
         for (uint32_t i = 0; i < size; i++) {
             JSValue js_element = JS_NewFloat64(context, arr[i]);
             JS_SetPropertyUint32(context, js_array, i, js_element);
         }
         result = js_array;
-        (*env)->ReleaseDoubleArrayElements(env, value, arr, 0);
+        (*env)->ReleasePrimitiveArrayCritical(env, value, arr, 0);
     } else if ('[' == cls_name[0]) {
         // Object array
         int size = (*env)->GetArrayLength(env, value);

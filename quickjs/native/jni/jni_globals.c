@@ -36,11 +36,11 @@ JNIEnv *get_jni_env() {
         // Got a warning on Android Studio when casting &env to (void **)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wincompatible-pointer-types"
-        if ((*vm)->AttachCurrentThread(vm, (void **) &env, NULL) == JNI_OK) {
+        if ((*vm)->AttachCurrentThreadAsDaemon(vm, (void **) &env, NULL) == JNI_OK) {
 #pragma clang diagnostic pop
             attached = 1;
         } else {
-            log("Failed to attach current thread.");
+            log("Failed to attach current thread as daemon.");
         }
     } else if (get_env_result == JNI_EVERSION) {
         log("Unsupported JNI version.");
