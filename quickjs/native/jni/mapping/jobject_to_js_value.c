@@ -238,8 +238,19 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
     jmethodID method_get_key = method_map_entry_get_key(env);
     jmethodID method_get_val = method_map_entry_get_value(env);
 
-    JSValue js_array = JS_NewArray(context);
-    uint32_t index = 0;
+    // Create the Map instance directly
+    JSValue js_map = new_js_object_from_constructor(context, "Map", 0, NULL);
+    if (JS_IsException(js_map)) {
+        (*env)->DeleteLocalRef(env, iterator);
+        (*env)->DeleteLocalRef(env, entry_set);
+        if (delete_global_visited_ref) {
+            (*env)->DeleteGlobalRef(env, visited_set);
+        }
+        return JS_EXCEPTION;
+    }
+
+    JSValue map_set_func = JS_GetPropertyStr(context, js_map, "set");
+    int has_exception = 0;
 
     while ((*env)->CallBooleanMethod(env, iterator, method_has_next)) {
         jobject entry = (*env)->CallObjectMethod(env, iterator, method_next);
@@ -247,24 +258,18 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
 
         // Check circular refs
         if (visit_or_circular_ref_error(env, context, visited_set, key)) {
-            JS_FreeValue(context, js_array);
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
-            (*env)->DeleteLocalRef(env, iterator);
-            (*env)->DeleteLocalRef(env, entry_set);
-            (*env)->DeleteGlobalRef(env, visited_set);
-            return JS_EXCEPTION;
+            has_exception = 1;
+            break;
         }
 
         JSValue js_key = jobject_to_js_value(env, context, visited_set, key);
         if (JS_IsException(js_key)) {
-            JS_FreeValue(context, js_array);
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
-            (*env)->DeleteLocalRef(env, iterator);
-            (*env)->DeleteLocalRef(env, entry_set);
-            (*env)->DeleteGlobalRef(env, visited_set);
-            return JS_EXCEPTION;
+            has_exception = 1;
+            break;
         }
 
         jobject value = (*env)->CallObjectMethod(env, entry, method_get_val);
@@ -272,41 +277,44 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
         // Check circular refs
         if (visit_or_circular_ref_error(env, context, visited_set, value)) {
             JS_FreeValue(context, js_key);
-            JS_FreeValue(context, js_array);
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
             (*env)->DeleteLocalRef(env, value);
-            (*env)->DeleteLocalRef(env, iterator);
-            (*env)->DeleteLocalRef(env, entry_set);
-            (*env)->DeleteGlobalRef(env, visited_set);
-            return JS_EXCEPTION;
+            has_exception = 1;
+            break;
         }
 
         JSValue js_value = jobject_to_js_value(env, context, visited_set, value);
         if (JS_IsException(js_value)) {
             JS_FreeValue(context, js_key);
-            JS_FreeValue(context, js_array);
             (*env)->DeleteLocalRef(env, entry);
             (*env)->DeleteLocalRef(env, key);
             (*env)->DeleteLocalRef(env, value);
-            (*env)->DeleteLocalRef(env, iterator);
-            (*env)->DeleteLocalRef(env, entry_set);
-            (*env)->DeleteGlobalRef(env, visited_set);
-            return JS_EXCEPTION;
+            has_exception = 1;
+            break;
         }
 
-        JSValue js_entry = JS_NewArray(context);
-        JS_SetPropertyUint32(context, js_entry, 0, js_key);
-        JS_SetPropertyUint32(context, js_entry, 1, js_value);
+        // Call js_map.set(js_key, js_value)
+        JSValue argv[2] = { js_key, js_value };
+        JSValue set_res = JS_Call(context, map_set_func, js_map, 2, argv);
+        JS_FreeValue(context, js_key);
+        JS_FreeValue(context, js_value);
 
-        JS_SetPropertyUint32(context, js_array, index, js_entry);
+        if (JS_IsException(set_res)) {
+            (*env)->DeleteLocalRef(env, entry);
+            (*env)->DeleteLocalRef(env, key);
+            (*env)->DeleteLocalRef(env, value);
+            has_exception = 1;
+            break;
+        }
+        JS_FreeValue(context, set_res);
 
         (*env)->DeleteLocalRef(env, entry);
         (*env)->DeleteLocalRef(env, key);
         (*env)->DeleteLocalRef(env, value);
-
-        index++;
     }
+
+    JS_FreeValue(context, map_set_func);
 
     if (delete_global_visited_ref) {
         (*env)->DeleteGlobalRef(env, visited_set);
@@ -315,13 +323,12 @@ JSValue java_map_to_js_map(JNIEnv *env, JSContext *context,
     (*env)->DeleteLocalRef(env, iterator);
     (*env)->DeleteLocalRef(env, entry_set);
 
-    int argc = 1;
-    JSValue argv[] = {js_array};
-    JSValue result = new_js_object_from_constructor(context, "Map", argc, argv);
+    if (has_exception) {
+        JS_FreeValue(context, js_map);
+        return JS_EXCEPTION;
+    }
 
-    JS_FreeValue(context, js_array);
-
-    return result;
+    return js_map;
 }
 
 JSValue java_throwable_to_js_error(JNIEnv *env, JSContext *context, jthrowable throwable) {
