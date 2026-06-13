@@ -183,6 +183,7 @@ jobject to_java_set(JNIEnv *env, JSContext *context, JSValue set) {
             JS_FreeValue(context, entry);
             break;
         }
+        JS_FreeValue(context, done);
 
         JSValue key = JS_GetPropertyStr(context, entry, "value");
 
@@ -220,6 +221,7 @@ jobject to_java_map(JNIEnv *env, JSContext *context, JSValue map) {
             JS_FreeValue(context, entry);
             break;
         }
+        JS_FreeValue(context, done);
 
         // entry_value = [key, value]
         JSValue entry_value = JS_GetPropertyStr(context, entry, "value");
@@ -437,26 +439,55 @@ jobject js_value_to_jobject(JNIEnv *env, JSContext *context, JSValue value) {
     }
 
     if (tag == JS_TAG_OBJECT) {
+        // Fetch globalThis and all constructors once, instead of 5 separate lookups
         JSValue global_this = JS_GetGlobalObject(context);
         jobject result;
 
-        if (js_is_promise_2(context, global_this, value)) {
-            result = try_handle_promise_result(env, context, value);
-        } else if (js_is_set(context, global_this, value)) {
-            result = to_java_set(env, context, value);
-        } else if (js_is_map(context, global_this, value)) {
-            result = to_java_map(env, context, value);
-        } else if (js_is_uint8array(context, global_this, value)) {
-            result = js_int8array_to_kt_ubyte_array(env, context, value);
-        } else if (js_is_int8array(context, global_this, value)) {
-            result = js_int8array_to_java_byte_array(env, context, value);
-        } else {
-            result = object_to_java_js_object(env, context, value);
+        // Check each type using cached global_this (single fetch)
+        JSValue ctor_promise = JS_GetPropertyStr(context, global_this, "Promise");
+        if (!JS_IsUndefined(ctor_promise) && JS_IsInstanceOf(context, value, ctor_promise)) {
+            JS_FreeValue(context, ctor_promise);
+            JS_FreeValue(context, global_this);
+            return try_handle_promise_result(env, context, value);
         }
+        JS_FreeValue(context, ctor_promise);
+
+        JSValue ctor_set = JS_GetPropertyStr(context, global_this, "Set");
+        if (!JS_IsUndefined(ctor_set) && JS_IsInstanceOf(context, value, ctor_set)) {
+            JS_FreeValue(context, ctor_set);
+            JS_FreeValue(context, global_this);
+            return to_java_set(env, context, value);
+        }
+        JS_FreeValue(context, ctor_set);
+
+        JSValue ctor_map = JS_GetPropertyStr(context, global_this, "Map");
+        if (!JS_IsUndefined(ctor_map) && JS_IsInstanceOf(context, value, ctor_map)) {
+            JS_FreeValue(context, ctor_map);
+            JS_FreeValue(context, global_this);
+            return to_java_map(env, context, value);
+        }
+        JS_FreeValue(context, ctor_map);
+
+        JSValue ctor_uint8 = JS_GetPropertyStr(context, global_this, "Uint8Array");
+        if (!JS_IsUndefined(ctor_uint8) && JS_IsInstanceOf(context, value, ctor_uint8)) {
+            JS_FreeValue(context, ctor_uint8);
+            JS_FreeValue(context, global_this);
+            return js_int8array_to_kt_ubyte_array(env, context, value);
+        }
+        JS_FreeValue(context, ctor_uint8);
+
+        JSValue ctor_int8 = JS_GetPropertyStr(context, global_this, "Int8Array");
+        if (!JS_IsUndefined(ctor_int8) && JS_IsInstanceOf(context, value, ctor_int8)) {
+            JS_FreeValue(context, ctor_int8);
+            JS_FreeValue(context, global_this);
+            return js_int8array_to_java_byte_array(env, context, value);
+        }
+        JS_FreeValue(context, ctor_int8);
 
         JS_FreeValue(context, global_this);
 
-        return result;
+        // Plain object — no special type matched
+        return object_to_java_js_object(env, context, value);
     }
 
     const char *string = JS_ToCString(context, value);

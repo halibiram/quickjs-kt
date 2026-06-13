@@ -519,6 +519,7 @@ jobject eval(JNIEnv *env, jlong context_ptr,
 
     const char *code = (*env)->GetStringUTFChars(env, jcode, NULL);
     if (code == NULL) {
+        (*env)->ReleaseStringUTFChars(env, jfilename, filename);
         jni_throw_qjs_exception(env, "Cannot read code.");
         return NULL;
     }
@@ -549,9 +550,11 @@ jobject eval(JNIEnv *env, jlong context_ptr,
 
     int async = (eval_flags & JS_EVAL_FLAG_ASYNC) != 0;
 
+    jobject result = handle_eval_result(env, context, globals, value, async);
+
     pthread_mutex_unlock(&globals->js_mutex);
 
-    return handle_eval_result(env, context, globals, value, async);
+    return result;
 }
 
 /**

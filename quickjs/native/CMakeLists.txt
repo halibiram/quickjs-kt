@@ -87,6 +87,11 @@ project(quickjs)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 11)
 
+# Optimization flags for desktop builds (Android NDK sets its own via CMAKE_BUILD_TYPE)
+if (NOT TARGET_PLATFORM STREQUAL "android")
+    add_compile_options(-O2 -DNDEBUG -Wno-date-time)
+endif ()
+
 include_directories("quickjs" "common")
 
 if (BUILD_WITH_JNI)
